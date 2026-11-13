@@ -9,7 +9,7 @@ Se predice la calidad de un vino (baja, media o alta) a partir de su análisis q
 *Wine Quality*, UCI Machine Learning Repository (Cortez et al., 2009, licencia CC BY 4.0):
 https://archive.ics.uci.edu/dataset/186/wine+quality
 
-Descargar `winequality-red.csv` y `winequality-white.csv` y guardarlos en la carpeta `data/`.
+Los ficheros `winequality-red.csv` y `winequality-white.csv` ya están incluidos en la carpeta `data/`, así que no hace falta descargarlos.
 
 ## Cómo ejecutarlo
 
