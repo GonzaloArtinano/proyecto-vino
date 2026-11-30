@@ -1,1 +1,11 @@
 .ipynb_checkpoints/
+
+# Ficheros auxiliares de LaTeX (el PDF sí se versiona)
+articulo/*.aux
+articulo/*.log
+articulo/*.bbl
+articulo/*.blg
+articulo/*.out
+articulo/*.fls
+articulo/*.fdb_latexmk
+articulo/*.synctex.gz

@@ -1,0 +1,332 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}   % es-tabla: «Tabla» en lugar de «Cuadro»
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{caption}
+\geometry{margin=2.5cm}
+\graphicspath{{../figuras/}}
+\captionsetup{font=small, labelfont=bf}
+\hypersetup{colorlinks=true, linkcolor=blue!50!black, citecolor=blue!50!black, urlcolor=blue!50!black}
+
+
+\title{Proyecto Final de Aprendizaje Automático: \\
+  Predicción de la calidad del vino con un perceptrón multicapa.\\
+  Sigmoide frente a ReLU}
+\author{Gonzalo Artíñano Márquez \\
+  Grado en Ingeniería Matemática \\
+  Universidad Francisco de Vitoria}
+\date{Curso 2025--2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+¿Se puede anticipar la nota que un panel de catadores le pondrá a un vino mirando solo su análisis de laboratorio? Y, si para intentarlo usamos un perceptrón multicapa, ¿importa qué función de activación ponemos en la capa oculta? Para responder a las dos preguntas hemos trabajado con el conjunto \emph{Wine Quality} del repositorio de la UCI, que tras quitar los vinos repetidos se queda en 1.359 tintos y 3.961 blancos. Cada vino se asigna a una de tres categorías de calidad (baja, media o alta) y cada tipo de vino tiene su propia red. En total entrenamos cuatro: tintos y blancos, con sigmoide y con ReLU. Las cuatro aprenden con el 80\,\% de los vinos y se evalúan con el 20\,\% que no han visto, y comparten arquitectura, hiperparámetros, reparto de los datos y pesos iniciales, de modo que lo único que cambia entre ellas es la activación. Todas superan con holgura al clasificador trivial que predice siempre la categoría más frecuente: aciertan entre el 59 y el 66\,\% de los vinos, cuando la referencia se queda en el 45--47\,\%. ReLU entrena mejor, porque el error baja antes y termina más abajo. Lo que no consigue es clasificar mejor de manera sistemática: gana en tintos (66,2\,\% frente a 61,8\,\%) y pierde por un punto en blancos (58,6\,\% frente a 59,6\,\%). Nuestra lectura es que, en una red con una sola capa oculta y datos estandarizados, la activación es una decisión secundaria, y que lo que limita el resultado es la información que de verdad contiene el análisis químico.
+\end{abstract}
+
+% =====================================================================
+\section{Introducción}
+% =====================================================================
+
+Antes de llegar a la tienda, un vino pasa por dos filtros muy distintos. Uno es el laboratorio, que mide cosas como la acidez, el azúcar residual o el grado alcohólico; es rápido, barato y no depende de opiniones. El otro es la cata, que exige reunir a varios expertos, lleva su tiempo y no siempre termina en acuerdo. Si el primer filtro permitiera prever con cierta fiabilidad el resultado del segundo, una bodega podría aprovechar unos análisis que ya hace de todos modos para decidir qué lotes merece la pena llevar a cata o para detectar pronto los que probablemente saldrán mal parados.
+
+Para atacar el problema hemos elegido el perceptrón multicapa (MLP) entrenado con retropropagación, uno de los modelos centrales de la asignatura. No hay ningún motivo para suponer que la relación entre química y calidad sea lineal. Un poco de acidez le da frescura al vino; demasiada lo estropea. Una capa oculta le permite a la red trazar fronteras de decisión curvas, que es justo lo que este tipo de relación pide.
+
+Dentro del MLP nos hemos fijado en una decisión de diseño concreta, la \textbf{función de activación de la capa oculta}. Durante años la opción por defecto fue la sigmoide, pero tiene un inconveniente conocido: su derivada es pequeña y se aplana en los extremos, y eso frena el aprendizaje. Hoy en día se usa casi siempre la unidad lineal rectificada (ReLU). La pregunta que nos planteamos es la siguiente:
+
+\begin{quote}
+\emph{Si en la capa oculta de un perceptrón multicapa sustituimos la sigmoide por ReLU y dejamos todo lo demás igual, ¿mejora la clasificación de la calidad del vino?}
+\end{quote}
+
+Al empezar esperábamos que ReLU entrenase más rápido y, con algo de suerte, que también clasificase mejor. El planteamiento recoge los comentarios recibidos en la Entrega~1: la calidad se trata como un problema de tres categorías, con tres neuronas de salida, y los tintos y los blancos se modelan por separado. La red con sigmoide es la misma de la Entrega~2. Lo nuevo aquí es entrenarla también con ReLU y comparar.
+
+El resto del artículo está organizado así. La sección~\ref{sec:datos} presenta los datos y cómo se han preparado. La sección~\ref{sec:metodologia} describe el modelo, las dos activaciones y el diseño del experimento. En la sección~\ref{sec:resultados} están los resultados, y la sección~\ref{sec:conclusiones} recoge las conclusiones, las limitaciones y lo que nos gustaría probar después. Los anexos incluyen los hiperparámetros y las instrucciones para reproducir el trabajo.
+
+% =====================================================================
+\section{Descripción del problema y de los datos}\label{sec:datos}
+% =====================================================================
+
+\subsection{Origen y fiabilidad}
+
+Los datos proceden del conjunto \emph{Wine Quality}, que se puede descargar libremente del repositorio de aprendizaje automático de la Universidad de California en Irvine (UCI) con licencia CC~BY~4.0. Son muestras de \emph{vinho verde} del norte de Portugal, analizadas por el organismo que certifica esa denominación de origen. Por motivos de confidencialidad no aparecen la marca, el precio ni la variedad de uva, así que tampoco hay datos personales de ningún tipo.
+
+De cada vino se conocen 11 variables fisicoquímicas continuas (acidez fija, acidez volátil, ácido cítrico, azúcar residual, cloruros, dióxido de azufre libre y total, densidad, pH, sulfatos y grado alcohólico) y una nota de calidad entera entre 0 y 10, que es la mediana de al menos tres catas.
+
+\subsection{Limpieza y análisis exploratorio}
+
+No falta ningún valor, pero hay bastantes filas repetidas: 240 de los 1.599 tintos y 937 de los 4.898 blancos. Las hemos eliminado. Si el mismo vino acaba a la vez en entrenamiento y en prueba, la red puede acertarlo de memoria y la evaluación sale más optimista de lo que debería. Después de la limpieza quedan \textbf{1.359 tintos y 3.961 blancos}.
+
+Tintos y blancos se parecen poco. Los blancos tienen, de media, casi el triple de dióxido de azufre total (137 frente a 47~mg/L) y más del doble de azúcar residual (5,9 frente a 2,5~g/L). Con diferencias así tenía más sentido entrenar una red para cada tipo que meterlos todos en la misma red con una variable que indique el color.
+
+\subsection{Variable objetivo}
+
+En la figura~\ref{fig:notas} se ve que la gran mayoría de los vinos tiene un 5 o un 6, y que las notas de los extremos casi no aparecen: solo hay 10 tintos con un 3 y 5 blancos con un 9. Con tan pocos ejemplos, una neurona de salida por nota no tendría de dónde aprender. Por eso agrupamos las notas en tres categorías: \textbf{baja} ($\le 5$), \textbf{media} ($=6$) y \textbf{alta} ($\ge 7$). El 6 quedó como categoría media por ser la nota más habitual. Si la media hubiera incluido también el 5, la categoría baja se habría quedado con menos del 5\,\% de los vinos.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{notas.png}
+  \caption{Distribución de las notas de calidad en tintos (izquierda) y blancos (derecha), una vez eliminados los duplicados.}
+  \label{fig:notas}
+\end{figure}
+
+Aun así, las clases no quedan equilibradas. En los tintos se nota especialmente: la categoría alta solo reúne el 13,5\,\% de los vinos (tabla~\ref{tab:datos}).
+
+\begin{table}[htbp]
+  \centering
+  \caption{Tamaño de los conjuntos y reparto de las categorías de calidad.}
+  \label{tab:datos}
+  \begin{tabular}{lrrrrr}
+    \toprule
+    & Entrenamiento & Prueba & Baja (\%) & Media (\%) & Alta (\%) \\
+    \midrule
+    Tintos  & 1.087 & 272 & 47,1 & 39,4 & 13,5 \\
+    Blancos & 3.168 & 793 & 34,0 & 45,1 & 20,8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Preparación}
+
+Para cada tipo de vino reservamos el 80\,\% de los ejemplos para \textbf{entrenamiento} y el 20\,\% para \textbf{prueba}. El reparto es estratificado, es decir, cada parte conserva el porcentaje de vinos de cada categoría, y usa una semilla fija. El conjunto de prueba no se toca hasta la evaluación final. Como las variables viven en escalas muy diferentes (la densidad ronda 1 y el dióxido de azufre llega a varios cientos), se estandarizan a media 0 y desviación típica 1. El estandarizador va dentro de la tubería (\emph{pipeline}) del modelo, así que sus medias y desviaciones se calculan solo con los vinos de entrenamiento.
+
+% =====================================================================
+\section{Metodología}\label{sec:metodologia}
+% =====================================================================
+
+\subsection{Perceptrón multicapa}
+
+Las cuatro redes tienen la misma forma: 11 entradas, una capa oculta de $H=8$ neuronas y 3 neuronas de salida. Para un vino estandarizado $\mathbf{x}\in\mathbb{R}^{11}$,
+\begin{equation}
+  \mathbf{z} = W_1\mathbf{x} + \mathbf{b}_1, \qquad
+  \mathbf{h} = g(\mathbf{z}), \qquad
+  \hat{\mathbf{p}} = \operatorname{softmax}(W_2\mathbf{h} + \mathbf{b}_2),
+\end{equation}
+donde $g$ es la activación de la capa oculta, que se aplica componente a componente, y $\hat p_k$ es la probabilidad que la red le da a la categoría $k$. La predicción es simplemente la categoría con mayor probabilidad. Los pesos se ajustan minimizando la entropía cruzada media, a la que se suma una pequeña penalización $L_2$:
+\begin{equation}
+  J = -\frac{1}{n}\sum_{i=1}^{n}\sum_{k=1}^{3} y_{ik}\log \hat p_{ik}
+      + \frac{\alpha}{2n}\left(\lVert W_1\rVert^2 + \lVert W_2\rVert^2\right),
+\end{equation}
+con $\alpha=10^{-4}$. La optimización es descenso del gradiente estocástico en minilotes de 200 vinos, con tasa de aprendizaje constante $\eta=0{,}1$ y sin momento. Los pesos de partida salen de una distribución uniforme según el esquema de Glorot. El entrenamiento se para cuando $J$ mejora menos de $10^{-4}$ durante 10 épocas seguidas, o al llegar a 1.000 épocas si eso ocurre antes.
+
+Todo el experimento está hecho con la clase \texttt{MLPClassifier} de scikit-learn. Para familiarizarnos con la librería, y en concreto con la separación en entrenamiento y prueba, el escalado dentro de una \emph{pipeline} y el cálculo de las métricas de clasificación, nos apoyamos en el curso introductorio de NeuralNine~\cite{neuralnine}. El anexo~\ref{anx:hiper} recoge la lista completa de hiperparámetros.
+
+\subsection{Las dos activaciones y su efecto en la retropropagación}
+
+Las dos activaciones que comparamos son estas (figura~\ref{fig:activaciones}):
+\begin{align}
+  \sigma(z) &= \frac{1}{1+e^{-z}}, & \sigma'(z) &= \sigma(z)\bigl(1-\sigma(z)\bigr)\le\tfrac14, \\
+  \operatorname{ReLU}(z) &= \max(0,z), & \operatorname{ReLU}'(z) &= \begin{cases}1 & z>0,\\ 0 & z<0.\end{cases}
+\end{align}
+
+Lo que las hace diferentes a la hora de aprender se ve en la retropropagación. El error de la capa de salida, $\boldsymbol\delta_2=\hat{\mathbf{p}}-\mathbf{y}$, llega a la capa oculta como
+\begin{equation}
+  \boldsymbol\delta_1 = \bigl(W_2^{\top}\boldsymbol\delta_2\bigr)\odot g'(\mathbf{z}),
+  \qquad
+  \frac{\partial J}{\partial W_1} = \boldsymbol\delta_1\,\mathbf{x}^{\top}\ (\text{más el término de } L_2),
+\end{equation}
+de modo que el gradiente de los pesos ocultos va multiplicado por $g'(\mathbf z)$. Con la sigmoide ese factor nunca pasa de $0{,}25$, y cuando $|z|$ crece se acerca a cero: decimos entonces que la neurona está \emph{saturada}, y apenas aprende. Con ReLU el factor vale exactamente 1 siempre que $z>0$, por lo que es razonable esperar que el error baje más rápido. ReLU tiene también su punto débil. Si una neurona recibe $z<0$ con todos los ejemplos, su gradiente es nulo y no vuelve a actualizarse nunca (es una \emph{neurona muerta}). Otra consecuencia de su forma es que muchas salidas valen exactamente cero, lo que da lugar a representaciones dispersas.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\textwidth]{e3_activaciones.png}
+  \caption{Funciones de activación (izquierda) y sus derivadas (derecha). La derivada de la sigmoide nunca supera 0,25; la de ReLU vale 1 en toda la parte positiva.}
+  \label{fig:activaciones}
+\end{figure}
+
+\subsection{Métricas}
+
+La métrica principal es el \textbf{porcentaje de aciertos} (exactitud), que es la más intuitiva. Con clases desequilibradas, sin embargo, puede engañar: una red que acierte casi todos los vinos de la categoría mayoritaria puede tener un buen porcentaje global aunque apenas reconozca la categoría alta. Por eso damos también la \textbf{sensibilidad} de cada categoría, es decir, el porcentaje de vinos de esa categoría que la red reconoce, y las matrices de confusión. Como suelo de comparación usamos un clasificador que responde siempre la categoría más frecuente del entrenamiento: acierta el 47,1\,\% de los tintos y el 45,1\,\% de los blancos de prueba.
+
+\subsection{Diseño experimental}\label{sec:diseno}
+
+El experimento consiste en \textbf{cuatro redes}, una para cada combinación de tipo de vino y activación (tabla~\ref{tab:diseno}). Cada red se entrena una vez con el 80\,\% de su tipo de vino y se evalúa sobre el 20\,\% restante.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Las cuatro redes del experimento.}
+  \label{tab:diseno}
+  \begin{tabular}{lcc}
+    \toprule
+    & Sigmoide & ReLU \\
+    \midrule
+    Tintos  & red 1 & red 2 \\
+    Blancos & red 3 & red 4 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Para que la comparación sea limpia, las dos redes de un mismo tipo de vino usan exactamente los mismos datos de entrenamiento y prueba, la misma arquitectura, los mismos hiperparámetros y la misma semilla de inicialización (39). \textbf{Lo único que cambia es la activación $g$.} Aparte de las métricas sobre la prueba, miramos las curvas de aprendizaje y lo que ocurre dentro de la capa oculta: qué porcentaje de salidas de la sigmoide está saturado ($h<0{,}05$ o $h>0{,}95$) y, en el caso de ReLU, cuántas salidas son nulas y si hay neuronas muertas.
+
+% =====================================================================
+\section{Experimentos y resultados}\label{sec:resultados}
+% =====================================================================
+
+\subsection{Rendimiento en el conjunto de prueba}
+
+La tabla~\ref{tab:resultados} resume las cuatro redes. Todas quedan entre 13 y 19 puntos por encima de la referencia, así que está claro que aprenden algo. Lo que no hay es una activación que gane en los dos tipos de vino. En tintos ReLU saca 4,4 puntos de ventaja (66,2\,\% frente a 61,8\,\%), mientras que en blancos pierde por un punto (58,6\,\% frente a 59,6\,\%). Hay además un detalle que se repite en ambos casos: ReLU reconoce peor los vinos de calidad alta (35,1\,\% frente a 40,5\,\% en tintos y 39,4\,\% frente a 46,7\,\% en blancos). Su ventaja en tintos sale de las categorías baja y, sobre todo, media.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Resultados de las cuatro redes (8 neuronas ocultas, semilla 39). Aciertos y sensibilidades en \%. Las tres últimas columnas corresponden al entrenamiento; «Error» es la entropía cruzada final.}
+  \label{tab:resultados}
+  \small\setlength{\tabcolsep}{3pt}
+  \begin{tabular}{llrrrrrrr}
+    \toprule
+    & & \multicolumn{4}{c}{Prueba} & \multicolumn{3}{c}{Entrenamiento} \\
+    \cmidrule(lr){3-6}\cmidrule(lr){7-9}
+    Vino & Activación & Aciertos & Baja & Media & Alta & Aciertos & Épocas & Error \\
+    \midrule
+    Tintos  & sigmoide & 61,8 & 78,9 & 48,6 & 40,5 & 64,0 & 514 & 0,738 \\
+            & ReLU     & 66,2 & 81,3 & 58,9 & 35,1 & 68,2 & 268 & 0,711 \\
+    \addlinespace
+    Blancos & sigmoide & 59,6 & 61,9 & 64,0 & 46,7 & 58,7 & 227 & 0,843 \\
+            & ReLU     & 58,6 & 64,1 & 63,4 & 39,4 & 62,0 & 256 & 0,801 \\
+    \midrule
+    \multicolumn{9}{l}{Referencia (predecir siempre la categoría más frecuente): tintos 47,1; blancos 45,1} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Curvas de aprendizaje}
+
+En la optimización la teoría sí se cumple, y la figura~\ref{fig:curvas} lo muestra con claridad. Con ReLU el error de entrenamiento cae mucho más deprisa en las primeras épocas y acaba más bajo en los dos tipos de vino (0,711 frente a 0,738 en tintos; 0,801 frente a 0,843 en blancos). Se nota también en los aciertos sobre el propio conjunto de entrenamiento (tabla~\ref{tab:resultados}). En tintos, para colmo, ReLU termina en la mitad de épocas: 268 frente a 514.
+
+Ahora bien, ajustarse mejor a los datos de entrenamiento no implica acertar más con vinos nuevos. En blancos ReLU tiene menos error de entrenamiento y, pese a ello, acierta algo menos en prueba. Tampoco hay señales de sobreajuste serio: en ninguna de las cuatro redes la distancia entre los aciertos de entrenamiento y los de prueba pasa de 3,4 puntos.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{e3_curvas_aprendizaje.png}
+  \caption{Error de entrenamiento (entropía cruzada) en cada época. La leyenda indica cuántas épocas duró cada entrenamiento.}
+  \label{fig:curvas}
+\end{figure}
+
+\subsection{Estado de la capa oculta}
+
+Mirar dentro de la capa oculta (tabla~\ref{tab:oculta}) obliga a matizar lo que dice la teoría. Con la sigmoide solo están saturadas el 3,9\,\% de las salidas en tintos y el 4,1\,\% en blancos. La saturación, por tanto, no es un problema en esta red: las entradas están estandarizadas y la inicialización de Glorot mantiene $z$ cerca de cero, que es donde la sigmoide tiene pendiente. Lo que de verdad la frena aquí es que su derivada no pasa de 0,25. Con ReLU, entre el 41,7\,\% (tintos) y el 51,9\,\% (blancos) de las salidas ocultas valen exactamente cero, lo que confirma que la representación es dispersa. Aun así, ninguna de las 8 neuronas ha muerto.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Salidas de la capa oculta sobre los vinos de entrenamiento. Sigmoide: salidas saturadas ($h<0{,}05$ o $h>0{,}95$). ReLU: salidas exactamente nulas.}
+  \label{tab:oculta}
+  \begin{tabular}{llrr}
+    \toprule
+    Vino & Activación & Salidas con derivada casi 0 (\%) & Neuronas muertas \\
+    \midrule
+    Tintos  & sigmoide & 3,9  & -- \\
+            & ReLU     & 41,7 & 0 \\
+    \addlinespace
+    Blancos & sigmoide & 4,1  & -- \\
+            & ReLU     & 51,9 & 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Análisis de errores}
+
+Casi todos los fallos se producen entre categorías vecinas (figura~\ref{fig:confusion}). Que la red confunda un vino de calidad baja con uno de calidad alta, o al revés, ocurre muy pocas veces: 3 de 272 tintos con cualquiera de las dos activaciones, y entre 14 y 18 de 793 blancos. La categoría media hace de zona de paso y acumula la mayoría de las confusiones. Tiene sentido, porque la nota es una escala ordenada y la línea que separa un 6 de un 7 depende en parte del gusto de cada catador. La categoría alta es la más complicada, y cuando la red se equivoca con ella suele clasificarla como media.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.72\textwidth]{e3_matrices_confusion.png}
+  \caption{Matrices de confusión en el conjunto de prueba (8 neuronas ocultas, semilla 39). Filas: categoría real; columnas: categoría predicha.}
+  \label{fig:confusion}
+\end{figure}
+
+Visto en términos absolutos, acertar entre el 59 y el 66\,\% de los vinos es un resultado discreto. Pero los aciertos en entrenamiento son muy parecidos a los de prueba, y las redes que mejor se ajustan al entrenamiento no son siempre las que mejor generalizan. Las dos cosas apuntan en la misma dirección: el techo parece estar en los datos, no en la red. Hay vinos con análisis casi idénticos y notas distintas, y eso no hay modelo que lo resuelva.
+
+% =====================================================================
+\section{Conclusiones y líneas futuras}\label{sec:conclusiones}
+% =====================================================================
+
+\subsection{Conclusiones}
+
+\begin{enumerate}
+  \item \textbf{La química permite anticipar en parte la calidad.} Las cuatro redes superan en 13--19 puntos al clasificador que siempre responde la categoría más frecuente, y cuando fallan lo hacen casi siempre por una categoría. La hipótesis de la Entrega~1 se sostiene, aunque con un acierto moderado.
+  \item \textbf{ReLU optimiza mejor que la sigmoide.} El error de entrenamiento baja antes y termina más bajo en los dos tipos de vino, tal como anticipaba el análisis de la retropropagación.
+  \item \textbf{Eso no se traduce en clasificar mejor.} ReLU gana en tintos, pierde por poco en blancos y en ambos casos reconoce peor la categoría alta. A la pregunta de investigación hay que responder que no: en este problema, cambiar la activación de la capa oculta no mejora de forma consistente la clasificación.
+  \item \textbf{La ventaja teórica de ReLU apenas se nota en una red poco profunda.} Con una sola capa oculta y datos estandarizados, la sigmoide casi no se satura (un 4\,\% de las salidas). El desvanecimiento del gradiente, que es el gran argumento a favor de ReLU, aparece cuando el factor $g'(z)$ se multiplica capa tras capa en redes profundas. Aquí solo se aplica una vez.
+\end{enumerate}
+
+\subsection{Limitaciones}
+
+\begin{itemize}
+  \item \textbf{Un único entrenamiento.} Cada red se ha entrenado una sola vez, con un único reparto de los datos y una única inicialización. Con 272 tintos en prueba, cada vino vale 0,37 puntos de aciertos, y como solo hay 37 tintos de calidad alta, cada uno de ellos mueve la sensibilidad de esa categoría casi 3 puntos. Diferencias de 1 a 4 puntos como las que hemos visto pueden deberse a qué vinos han caído en la prueba o a los pesos iniciales, y no necesariamente a la activación.
+  \item \textbf{Representatividad.} Todos los vinos son \emph{vinho verde} de una misma región. Para extender las conclusiones a otros vinos harían falta otros datos.
+  \item \textbf{Una etiqueta subjetiva.} La nota es la mediana de lo que opina un grupo de catadores, y parte de su variabilidad no tiene explicación química.
+  \item \textbf{Las tres categorías.} Los cortes ($\le5$, 6, $\ge7$) se decidieron de antemano. Un vino con un 6 y otro con un 7 pueden ser prácticamente iguales y acabar en categorías distintas.
+  \item \textbf{Hiperparámetros fijos.} Para aislar el efecto de la activación mantuvimos fijos el tamaño de la capa oculta, la tasa de aprendizaje, el optimizador y el criterio de parada. Con otros valores (por ejemplo, una tasa de aprendizaje más alta para la sigmoide) la diferencia en la optimización podría reducirse.
+\end{itemize}
+
+\subsection{Líneas futuras}
+
+\begin{itemize}
+  \item \textbf{Repetir el experimento con varios repartos y semillas}, por ejemplo mediante validación cruzada estratificada repetida, y comparar las dos activaciones con un test estadístico pensado para resultados emparejados. Solo así sabremos si las diferencias observadas son reales.
+  \item \textbf{Ajustar los hiperparámetros} de cada activación por separado (tamaño de la capa oculta, tasa de aprendizaje, momento, el optimizador Adam, parada temprana), para comparar cada una en su mejor versión y no en una configuración común.
+  \item \textbf{Probar redes más profundas}, de 2 a 4 capas ocultas. Según la teoría, ahí la distancia entre sigmoide y ReLU debería crecer, lo que pondría a prueba directamente la conclusión~4.
+  \item \textbf{Tratar el desequilibrio de clases}, con sobremuestreo de la categoría alta o ponderando la función de pérdida, para que la red la reconozca mejor.
+  \item \textbf{Aprovechar que las categorías están ordenadas}, con modelos de clasificación ordinal o de regresión que castiguen más confundir baja con alta que baja con media.
+  \item \textbf{Comparar con otros modelos}, como la regresión logística multinomial, los bosques aleatorios o las máquinas de vectores soporte, para ver si el techo de rendimiento es común a todos.
+\end{itemize}
+
+% =====================================================================
+\section*{Uso de herramientas de inteligencia artificial}
+% =====================================================================
+
+Tal como pide la sección~5 de la guía del proyecto, declaramos que en este trabajo se ha usado \textbf{Claude Opus~5.5}, de Anthropic~\cite{claude}. Lo hemos utilizado para dos cosas: escribir, comentar y depurar el código del cuaderno de la Entrega~3 (el entrenamiento de las cuatro redes, las métricas y las figuras) y preparar un primer borrador de este artículo a partir de los resultados del cuaderno.
+
+Todas las cifras que aparecen en el texto salen de ejecutar el cuaderno y se han comprobado una a una con sus salidas. Nuestra valoración es que la herramienta ahorra mucho tiempo al escribir código y texto, pero también puede colar errores que parecen correctos a primera vista, como una cifra mal copiada o una afirmación inexacta. Por eso hemos revisado cada decisión metodológica.
+
+\bibliographystyle{plain}
+\bibliography{referencias_final}
+
+\appendix
+% =====================================================================
+\section{Hiperparámetros}\label{anx:hiper}
+% =====================================================================
+
+\begin{table}[htbp]
+  \centering
+  \caption{Hiperparámetros de las redes (\texttt{MLPClassifier} de scikit-learn~1.8.0). Son los mismos para las dos activaciones.}
+  \label{tab:hiper}
+  \small
+  \begin{tabular}{lll}
+    \toprule
+    Parámetro & Valor & Comentario \\
+    \midrule
+    \texttt{hidden\_layer\_sizes} & $(8,)$ & una capa oculta de 8 neuronas \\
+    \texttt{activation} & \texttt{logistic} / \texttt{relu} & sigmoide / ReLU \\
+    Activación de salida & softmax & automática con 3 clases \\
+    \texttt{solver} & \texttt{sgd} & descenso del gradiente estocástico \\
+    \texttt{learning\_rate\_init} & 0,1 & constante \\
+    \texttt{momentum} & 0 & sin momento \\
+    \texttt{batch\_size} & 200 & valor por defecto \\
+    \texttt{alpha} & $10^{-4}$ & penalización $L_2$, por defecto \\
+    \texttt{max\_iter} & 1.000 & épocas máximas \\
+    \texttt{tol}, \texttt{n\_iter\_no\_change} & $10^{-4}$, 10 & criterio de parada, por defecto \\
+    \texttt{random\_state} & 39 & semilla de inicialización \\
+    Partición & 80\,\% / 20\,\%, estratificada, semilla 39 & entrenamiento / prueba \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Repositorio y reproducción}
+
+El código está disponible en \url{https://github.com/GonzaloArtinano/proyecto-vino}:
+
+\begin{itemize}
+  \item \texttt{entrega2\_mlp\_sigmoide.ipynb}: análisis exploratorio y red con sigmoide (Entrega~2).
+  \item \texttt{entrega3\_sigmoide\_vs\_relu.ipynb}: el experimento de este artículo (las cuatro redes).
+  \item \texttt{data/}: los dos ficheros CSV originales.
+  \item \texttt{figuras/}: las figuras que generan los cuadernos.
+  \item \texttt{articulo/}: el código fuente LaTeX de este artículo.
+\end{itemize}
+
+Para reproducir los resultados basta con instalar las dependencias con las versiones fijadas en \texttt{requirements.txt} (\texttt{pip install -r requirements.txt}) y ejecutar el cuaderno de principio a fin. Como todas las semillas están fijadas, se obtienen exactamente las mismas cifras. La ejecución completa tarda unos segundos.
+
+\end{document}
